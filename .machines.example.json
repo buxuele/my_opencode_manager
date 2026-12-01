@@ -1,0 +1,15 @@
+{
+  "machines": [
+    {
+      "id": "win10",
+      "name": "Win10",
+      "url": "http://192.0.2.10:4096",
+      "urls": [
+        "http://192.0.2.10:4096",
+        "http://win-example.local:4096"
+      ],
+      "ports": [4096, 28894],
+      "password": "替换成那台机器的密码"
+    }
+  ]
+}
