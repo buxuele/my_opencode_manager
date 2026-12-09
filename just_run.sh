@@ -6,7 +6,7 @@ pick_port() {
   python3 - <<'PY'
 import socket
 
-for port in range(9080, 9090):
+for port in range(7860, 7871):
     probe = socket.socket()
     probe.settimeout(0.2)
     try:
@@ -52,9 +52,24 @@ detect_port() {
 }
 
 if [ -z "${PORT:-}" ]; then
-  for candidate in $(seq 9080 9089); do
+  for candidate in $(seq 7860 7870); do
     if detect_port "${candidate}"; then
       PORT="${candidate}"
+      break
+    fi
+  done
+fi
+
+if [ -z "${PORT:-}" ]; then
+  for candidate in $(seq 9080 9089); do
+    if detect_port "${candidate}"; then
+      echo "发现旧的 9080 端口实例（进程 ${FOUND_PID}），先停掉再按 7860 启动。"
+      kill "${FOUND_PID}" 2>/dev/null || true
+      for _ in $(seq 1 20); do
+        lsof -nP -iTCP:${candidate} -sTCP:LISTEN -t >/dev/null 2>&1 || break
+        sleep 0.2
+      done
+      FOUND_PID=""
       break
     fi
   done
@@ -66,7 +81,7 @@ if [ -z "${PORT:-}" ]; then
     exit 1
   fi
   if ! PORT="$(pick_port)"; then
-    echo "9080 到 9089 都无法绑定，请先检查系统保留端口段。"
+    echo "7860 到 7870 都无法绑定，请先检查系统保留端口段。"
     exit 1
   fi
 fi

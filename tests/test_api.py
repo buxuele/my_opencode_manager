@@ -5,7 +5,7 @@ import tempfile
 
 import httpx
 
-BASE = os.environ.get("OCM_BASE", "http://127.0.0.1:9080")
+BASE = os.environ.get("OCM_BASE", "http://127.0.0.1:7860")
 PASSED = []
 
 

@@ -12,7 +12,7 @@
 
 Windows 双击或在根目录执行 just_run.bat，macOS 在根目录执行 ./just_run.sh。
 
-上面那条命令在前台运行，页面地址 http://127.0.0.1:9080/ ，终端标题固定为 opencode_manager:9080。端口由脚本从 9080 起自动挑第一个能绑定的，避开系统保留端口段。重复启动会先停掉本项目旧实例再起新的，保证跑的是最新代码，并打印旧进程号与终端。macOS 若脚本没有执行权限，用 bash just_run.sh 启动。
+上面那条命令在前台运行，macOS 页面地址 http://127.0.0.1:7860/ ，Windows 从 9080 起挑第一个可用端口，因为 Windows 的系统保留段覆盖 7860。两边端口被其他程序占用时都会顺延并打印实际地址。重复启动会先停掉本项目旧实例再起新的，保证跑的是最新代码，并打印旧进程号与终端。macOS 若脚本没有执行权限，用 bash just_run.sh 启动。
 
 ## 功能
 
@@ -69,7 +69,7 @@ opencode_manager/
 
 ## 配置
 
-1. 端口由 just_run.bat 与 just_run.sh 自动挑选，从 9080 试到 9089，用环境变量 PORT 可以固定指定。
+1. macOS 默认 7860，Windows 默认从 9080 到 9089 挑第一个可用端口，用环境变量 PORT 可以固定指定。
 2. 接口认证信息来自 opencode 的 service.json，项目自身不保存密钥。
 3. 偏好文件默认是 ~/.config/opencode_manager/preferences.json，可用环境变量 OCM_PREFERENCES 指向其他路径。
 

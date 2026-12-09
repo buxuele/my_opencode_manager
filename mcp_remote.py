@@ -8,7 +8,7 @@ import urllib.parse
 import urllib.request
 
 BASE = os.environ.get("OCM_BASE", "").rstrip("/")
-BASES = [BASE] if BASE else ["http://127.0.0.1:9080", "http://127.0.0.1:7860"]
+BASES = [BASE] if BASE else ["http://127.0.0.1:7860", "http://127.0.0.1:9080"]
 TIMEOUT = float(os.environ.get("OCM_TIMEOUT", "60"))
 SERVER_INFO = {"name": "opencode-machines", "version": "1.0.0"}
 
