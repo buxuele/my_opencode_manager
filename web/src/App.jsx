@@ -156,7 +156,7 @@ const LEGACY_BACKGROUNDS = {
   deep: '#e5e5e5',
 }
 
-const GRAY_MIN = 90
+const GRAY_MIN = 50
 const GRAY_MAX = 100
 
 function normalizeTheme(value) {
@@ -169,7 +169,7 @@ function normalizeBackground(value) {
   if (!/^#[0-9a-f]{6}$/i.test(value || '')) return DEFAULT_SETTINGS.background
   const gray = parseInt(value.slice(1), 16)
   const channel = Math.max(
-    230,
+    Math.round((GRAY_MIN / 100) * 255),
     Math.min(255, Math.round((((gray >> 16) & 255) + ((gray >> 8) & 255) + (gray & 255)) / 3)),
   )
   const hex = channel.toString(16).padStart(2, '0')
@@ -240,6 +240,16 @@ function saveSettings(settings) {
     window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
   } catch {
     /* 浏览器禁用存储时只在本次会话生效 */
+  }
+}
+
+function completionSoundOn() {
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY)
+    if (!raw) return true
+    return JSON.parse(raw)?.completionSound !== false
+  } catch {
+    return true
   }
 }
 
@@ -327,15 +337,49 @@ export default function App() {
   }, [settings])
 
   useEffect(() => {
+    const onStorage = (event) => {
+      if (event.key !== SETTINGS_KEY) return
+      try {
+        const raw = window.localStorage.getItem(SETTINGS_KEY)
+        if (!raw) return
+        const stored = JSON.parse(raw)
+        const next = {
+          ...settingsRef.current,
+          ...stored,
+          completionSound: stored.completionSound !== false,
+          background: normalizeBackground(stored.background),
+          theme: normalizeTheme(stored.theme),
+        }
+        settingsRef.current = next
+        setSettings(next)
+      } catch {
+        /* 存储内容损坏时保持当前设置 */
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
+  useEffect(() => {
     const theme = normalizeTheme(settings.theme)
     const background = normalizeBackground(settings.background)
     const dark = theme === 'dark'
-    document.documentElement.dataset.theme = theme
-    document.documentElement.style.setProperty('--bg', dark ? '#161619' : background)
-    document.documentElement.style.setProperty(
-      '--sidebar-bg',
-      dark ? '#1d1d22' : shadeColor(background, -0.2),
-    )
+    const root = document.documentElement
+    root.dataset.theme = theme
+    root.style.setProperty('--bg', dark ? '#161619' : background)
+    if (dark) {
+      root.style.setProperty('--sidebar-bg', '#1d1d22')
+      for (const key of ['--text', '--text-soft', '--muted', '--faint']) root.style.removeProperty(key)
+    } else if (backgroundPercent(background) < 85) {
+      root.style.setProperty('--text', '#0a0a0a')
+      root.style.setProperty('--text-soft', '#0f0f0f')
+      root.style.setProperty('--muted', '#161616')
+      root.style.setProperty('--faint', '#1a1a1a')
+      root.style.setProperty('--sidebar-bg', shadeColor(background, 0.2))
+    } else {
+      root.style.setProperty('--sidebar-bg', shadeColor(background, -0.2))
+      for (const key of ['--text', '--text-soft', '--muted', '--faint']) root.style.removeProperty(key)
+    }
     const meta = document.querySelector('meta[name="theme-color"]')
     if (meta) meta.setAttribute('content', dark ? '#161619' : background)
   }, [settings.background, settings.theme])
@@ -402,7 +446,11 @@ export default function App() {
         if (!current) return
         if ((Number(current.time?.idle) || 0) !== idle) return
         if ((current.outcome || '') !== outcome) return
-        if (outcome === 'succeeded' && settingsRef.current.completionSound) {
+        if (
+          outcome === 'succeeded' &&
+          settingsRef.current.completionSound &&
+          completionSoundOn()
+        ) {
           playCompletionSound()
         }
         const viewing = viewRef.current.kind === 'session' && viewRef.current.id === id
@@ -589,10 +637,16 @@ export default function App() {
   }, [activeKey, sessions.length, loadAttention])
 
   useEffect(() => {
-    const timer = setInterval(() => {
+    const refresh = () => {
       void loadSessions().catch(() => {})
-    }, 60000)
-    const onFocus = () => void loadSessions().catch(() => {})
+      void api('/health')
+        .then((health) => {
+          if (health) setService(health)
+        })
+        .catch(() => {})
+    }
+    const timer = setInterval(refresh, 60000)
+    const onFocus = () => refresh()
     window.addEventListener('focus', onFocus)
     return () => {
       clearInterval(timer)
@@ -652,6 +706,34 @@ export default function App() {
       if (token === messageToken.current && !silent) setSessionLoading(false)
     }
   }, [fillRecent, loadPending, notify])
+
+  const pollLiveMessages = useCallback(async (sessionId) => {
+    const page = await api(`/sessions/${sessionId}/messages?limit=6&order=desc`)
+    const incoming = (page?.data || []).slice().reverse()
+    if (incoming.length === 0) return
+    setSession((prev) => {
+      if (!prev || prev.info?.id !== sessionId) return prev
+      const known = new Map()
+      prev.messages.forEach((item) => {
+        if (!String(item.id).startsWith('local_')) known.set(item.id, item)
+      })
+      incoming.forEach((item) => mergeMessage(known, item))
+      const messages = Array.from(known.values()).sort(
+        (a, b) => (a.time?.created || 0) - (b.time?.created || 0),
+      )
+      return { ...prev, messages }
+    })
+  }, [])
+
+  useEffect(() => {
+    if (view.kind !== 'session') return undefined
+    const sessionId = view.id
+    if (!active[sessionId]) return undefined
+    const timer = setInterval(() => {
+      void pollLiveMessages(sessionId).catch(() => {})
+    }, 1200)
+    return () => clearInterval(timer)
+  }, [view, activeKey, pollLiveMessages])
 
   const syncSession = useCallback(async (sessionId, options = {}) => {
     const token = messageToken.current
@@ -1229,6 +1311,8 @@ export default function App() {
     try {
       await loadSessions()
       if (view.kind === 'session') await loadSession(view.id, { silent: true })
+      const health = await api('/health').catch(() => null)
+      if (health) setService(health)
       notify('已刷新', 'success')
     } catch (error) {
       notify(error.message)
@@ -1692,6 +1776,10 @@ export default function App() {
   }
 
   const openFinder = async (target, project = null) => {
+    if (machine !== 'local') {
+      notify('远端机器不支持本地目录与终端操作')
+      return
+    }
     const directory = (project || currentProject)?.canonical
     if (!directory) return
     try {
@@ -1709,6 +1797,10 @@ export default function App() {
   }
 
   const copyCommand = async (project = null) => {
+    if (machine !== 'local') {
+      notify('远端机器不支持本地目录与终端操作')
+      return
+    }
     const directory = (project || currentProject)?.canonical
     if (!directory) return
     const command = `cd "${directory}" && opencode`
@@ -1903,6 +1995,7 @@ export default function App() {
               completed={completed}
               onClearQuery={() => setQuery('')}
               folderLabel={platform.folderLabel}
+              remote={machine !== 'local'}
             />
           ) : (
             <SessionView

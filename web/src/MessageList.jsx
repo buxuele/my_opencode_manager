@@ -25,13 +25,14 @@ function Markdown({ children }) {
 
 function toolSummary(part) {
   const input = part.state?.input || {}
-  const keys = ['command', 'filePath', 'path', 'pattern', 'description', 'url', 'query', 'prompt', 'name']
+  const keys = ['command', 'code', 'filePath', 'path', 'pattern', 'description', 'url', 'query', 'prompt', 'name']
+  const line = (value) => value.trim().split('\n')[0].slice(0, 160)
   for (const key of keys) {
     const value = input[key]
-    if (typeof value === 'string' && value.trim()) return value.trim()
+    if (typeof value === 'string' && value.trim()) return line(value)
   }
   const first = Object.values(input).find((value) => typeof value === 'string' && value.trim())
-  return first || part.name || '工具调用'
+  return first ? line(first) : part.name || '工具调用'
 }
 
 function toolOutput(part) {
@@ -48,8 +49,12 @@ function toolOutput(part) {
   return ''
 }
 
+function isRunningStatus(status) {
+  return status === 'running' || status === 'streaming'
+}
+
 function statusLabel(status) {
-  if (status === 'running') return '运行中'
+  if (isRunningStatus(status)) return '运行中'
   if (status === 'completed') return '完成'
   if (status === 'error' || status === 'failed') return '本步失败'
   if (status === 'pending') return '等待'
@@ -71,10 +76,12 @@ function ToolCard({ part }) {
         aria-expanded={open}
       >
         <span className={`tool-status ${status}`}>
-          {status === 'running' ? <span className="spinner" /> : <Icon name="terminal" size={15} />}
+          {isRunningStatus(status) ? <span className="spinner" /> : <Icon name="terminal" size={15} />}
         </span>
         <span className="tool-name">{part.name || 'tool'}</span>
-        <span className="tool-summary">{toolSummary(part)}</span>
+        {toolSummary(part) !== (part.name || 'tool') ? (
+          <span className="tool-summary">{toolSummary(part)}</span>
+        ) : null}
         <span className="tool-state">{statusLabel(status)}</span>
         {hasDetail ? (
           <Icon name={open ? 'chevronDown' : 'chevronRight'} size={15} className="tool-chevron" />
@@ -215,6 +222,98 @@ function AssistantMessage({ message, onUndo, onRegenerate, onCompact, showAction
         </div>
         ) : null}
       </div>
+    </div>
+  )
+}
+
+function LiveProgress({ message, elapsed }) {
+  const [open, setOpen] = useState(false)
+  const bodyRef = useRef(null)
+  const parts = (message?.content || []).filter(
+    (part) => part && (part.type === 'reasoning' || part.type === 'tool'),
+  )
+  const signature = parts
+    .map((part) =>
+      part.type === 'reasoning'
+        ? `r:${(part.text || '').length}`
+        : `t:${part.name}:${part.state?.status || ''}`,
+    )
+    .join('|')
+
+  useEffect(() => {
+    if (!open) return
+    const node = bodyRef.current
+    if (node) node.scrollTop = node.scrollHeight
+  }, [open, signature])
+
+  const running = parts
+    .slice()
+    .reverse()
+    .find((part) => part.type === 'tool' && isRunningStatus(part.state?.status))
+  const lastTool = parts
+    .slice()
+    .reverse()
+    .find((part) => part.type === 'tool')
+  const describe = (part, fallback) => {
+    const summary = toolSummary(part)
+    const name = part?.name || 'tool'
+    return summary && summary !== name ? `${name} · ${summary}` : `${name} · ${fallback}`
+  }
+  const action = running
+    ? describe(running, '运行中')
+    : lastTool
+      ? describe(lastTool, statusLabel(lastTool.state?.status))
+      : parts.some((part) => part.type === 'reasoning')
+        ? '思考中'
+        : '准备中'
+  const detailed = parts.filter(
+    (part) => part.type === 'tool' || (part.type === 'reasoning' && part.text),
+  )
+
+  return (
+    <div className={`live-progress ${open ? 'open' : ''}`}>
+      <div className="live-head">
+        <span className="assistant-avatar">oc</span>
+        <span className="spinner" />
+        <span className="live-label">正在执行</span>
+        <span className="live-action" title={action}>
+          {action}
+        </span>
+        {elapsed > 0 ? <span className="live-elapsed">{formatElapsed(elapsed)}</span> : null}
+        {detailed.length > 0 ? (
+          <button
+            className="live-toggle"
+            onClick={() => setOpen((prev) => !prev)}
+            aria-expanded={open}
+          >
+            {open ? '收起细节' : '查看细节'}
+            <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} />
+          </button>
+        ) : null}
+      </div>
+      {open ? (
+        <div className="live-body" ref={bodyRef}>
+          {parts.map((part, index) =>
+            part.type === 'reasoning' ? (
+              <p className="live-reasoning" key={`reasoning-${index}`}>
+                {part.text}
+              </p>
+            ) : (
+              <div
+                className={`live-tool ${part.state?.status || ''}`}
+                key={part.id || `tool-${index}`}
+              >
+                <span className={`live-tool-status ${part.state?.status || ''}`} />
+                <span className="live-tool-name">{part.name || 'tool'}</span>
+                {toolSummary(part) !== (part.name || 'tool') ? (
+                  <span className="live-tool-summary">{toolSummary(part)}</span>
+                ) : null}
+                <span className="live-tool-state">{statusLabel(part.state?.status)}</span>
+              </div>
+            ),
+          )}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -406,6 +505,19 @@ export default function MessageList({
     return null
   }, [visible])
 
+  const liveMessage = useMemo(() => {
+    for (let index = visible.length - 1; index >= 0; index -= 1) {
+      const item = visible[index]
+      if (item.type !== 'assistant') continue
+      const parts = Array.isArray(item.content) ? item.content : []
+      const hasProgress = parts.some(
+        (part) => part && (part.type === 'tool' || (part.type === 'reasoning' && part.text)),
+      )
+      if (hasProgress) return item
+    }
+    return null
+  }, [visible])
+
   const shown =
     settled.current || renderCount >= visible.length ? visible : visible.slice(-renderCount)
 
@@ -497,13 +609,7 @@ export default function MessageList({
               />
             )
           })}
-          {busy ? (
-            <div className="thinking-row">
-              <span className="assistant-avatar">oc</span>
-              <span className="thinking-text">正在执行</span>
-              {elapsed > 0 ? <span className="thinking-elapsed">{formatElapsed(elapsed)}</span> : null}
-            </div>
-          ) : null}
+          {busy ? <LiveProgress message={liveMessage} elapsed={elapsed} /> : null}
           <div ref={bottomRef} />
         </div>
       </div>
@@ -610,6 +716,9 @@ export function Composer({ sessionId, onSend, onStop, busy, sending, stopping, m
   const lastKey = useRef(storageKey)
   const latestDraft = useRef({ key: storageKey, text })
   latestDraft.current = { key: storageKey, text }
+  const textRef = useRef(text)
+  textRef.current = text
+  const dictation = useRef({ seq: 0, base: '', last: '', active: false })
 
   useEffect(() => {
     if (lastKey.current === storageKey) return
@@ -646,6 +755,89 @@ export function Composer({ sessionId, onSend, onStop, busy, sending, stopping, m
       cancelled = true
     }
   }, [directory])
+
+  useEffect(() => {
+    dictation.current = { seq: dictation.current.seq, base: '', last: '', active: false }
+  }, [storageKey])
+
+  useEffect(() => {
+    let cancelled = false
+    let retry = null
+    let busy = false
+
+    const apply = (data) => {
+      const state = dictation.current
+      if (data.seq === state.seq) return
+      state.seq = data.seq
+      const incoming = data.text || ''
+      if (data.final) {
+        const current = textRef.current
+        if (state.active && current.startsWith(state.last)) {
+          state.base = `${state.base}${incoming}${current.slice(state.last.length)}`
+        } else if (current !== state.base) {
+          state.base = `${current}${incoming}`
+        } else {
+          state.base = `${state.base}${incoming}`
+        }
+        state.active = false
+        state.last = state.base
+        setText(state.base)
+        return
+      }
+      if (!state.active) {
+        state.base = textRef.current
+        state.active = true
+      } else if (textRef.current !== state.last) {
+        return
+      }
+      const next = `${state.base}${incoming}`
+      state.last = next
+      setText(next)
+    }
+
+    const loop = async () => {
+      if (cancelled || busy) return
+      busy = true
+      const started = performance.now()
+      let data
+      try {
+        data = await api(`/dictation?seq=${dictation.current.seq}`)
+      } catch {
+        busy = false
+        if (!cancelled) retry = setTimeout(loop, 1000)
+        return
+      }
+      busy = false
+      if (cancelled) return
+      if (!data || typeof data.seq !== 'number') {
+        retry = setTimeout(loop, 1000)
+        return
+      }
+      apply(data)
+      if (performance.now() - started < 800) {
+        retry = setTimeout(loop, 400)
+        return
+      }
+      void loop()
+    }
+
+    const prime = async () => {
+      try {
+        const data = await api('/dictation')
+        if (cancelled) return
+        if (data && typeof data.seq === 'number') dictation.current.seq = data.seq
+      } catch {
+        /* 读取失败时由 loop 稍后重试 */
+      }
+      void loop()
+    }
+
+    void prime()
+    return () => {
+      cancelled = true
+      if (retry) clearTimeout(retry)
+    }
+  }, [])
 
   useEffect(() => {
     if (!storageKey) return

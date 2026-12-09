@@ -32,6 +32,34 @@ raise SystemExit(1)
 PY
 }
 
+FOUND_PID=""
+FOUND_CMD=""
+
+detect_port() {
+  local port="$1" pid cwd cmd
+  pid="$(lsof -nP -iTCP:${port} -sTCP:LISTEN -t 2>/dev/null | head -1 || true)"
+  if [ -z "${pid}" ]; then
+    return 1
+  fi
+  cwd="$(lsof -a -p "${pid}" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')"
+  cmd="$(ps -p "${pid}" -o command= 2>/dev/null || true)"
+  FOUND_PID="${pid}"
+  FOUND_CMD="${cmd}"
+  if [ "${cwd}" = "$(pwd -P)" ] && [[ "${cmd}" == *"uvicorn server:app"* ]]; then
+    return 0
+  fi
+  return 2
+}
+
+if [ -z "${PORT:-}" ]; then
+  for candidate in $(seq 9080 9089); do
+    if detect_port "${candidate}"; then
+      PORT="${candidate}"
+      break
+    fi
+  done
+fi
+
 if [ -z "${PORT:-}" ]; then
   if ! command -v python3 >/dev/null 2>&1; then
     echo "没有找到 Python 3，请先安装 Python 3 后重试。"
@@ -46,27 +74,11 @@ fi
 URL="http://127.0.0.1:${PORT}/"
 VENV=".venv"
 STAMP="${VENV}/.requirements.sha"
-FOUND_PID=""
-FOUND_CMD=""
 
 printf '\033]0;opencode_manager:%s\007' "${PORT}"
 
 detect_instance() {
-  local pid cwd cmd
-  pid="$(lsof -nP -iTCP:${PORT} -sTCP:LISTEN -t 2>/dev/null | head -1 || true)"
-  if [ -z "${pid}" ]; then
-    FOUND_PID=""
-    FOUND_CMD=""
-    return 1
-  fi
-  cwd="$(lsof -a -p "${pid}" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')"
-  cmd="$(ps -p "${pid}" -o command= 2>/dev/null || true)"
-  FOUND_PID="${pid}"
-  FOUND_CMD="${cmd}"
-  if [ "${cwd}" = "$(pwd -P)" ] && [[ "${cmd}" == *"uvicorn server:app"* ]]; then
-    return 0
-  fi
-  return 2
+  detect_port "${PORT}"
 }
 
 open_page() {
@@ -79,10 +91,24 @@ open_page() {
 handle_busy() {
   detect_instance && DETECTED=0 || DETECTED=$?
   if [ "${DETECTED}" -eq 0 ]; then
-    echo "opencode 管理界面已经在运行：${URL}"
-    echo "已为你打开页面，这个终端可以直接关闭。"
-    open_page
-    exit 0
+    local pid_tty
+    pid_tty="$(ps -o tty= -p "${FOUND_PID}" 2>/dev/null | tr -d ' ' || true)"
+    if [ -z "${pid_tty}" ] || [ "${pid_tty}" = "??" ]; then
+      pid_tty="无终端"
+    fi
+    echo "发现本项目旧实例（进程 ${FOUND_PID}，${pid_tty}），先停掉再起新的，保证跑最新代码。"
+    kill "${FOUND_PID}" 2>/dev/null || true
+    for _ in $(seq 1 30); do
+      if ! lsof -nP -iTCP:${PORT} -sTCP:LISTEN -t >/dev/null 2>&1; then
+        break
+      fi
+      sleep 0.2
+    done
+    if lsof -nP -iTCP:${PORT} -sTCP:LISTEN -t >/dev/null 2>&1; then
+      echo "旧实例没有退出，端口 ${PORT} 仍被占用，请手动处理。"
+      exit 1
+    fi
+    return 0
   fi
   if [ "${DETECTED}" -eq 2 ]; then
     echo "端口 ${PORT} 被其他程序占用，占用者："

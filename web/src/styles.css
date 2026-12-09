@@ -1740,21 +1740,122 @@ a:focus-visible {
   font-family: var(--mono);
 }
 
-.thinking-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.live-progress {
+  max-width: 780px;
 }
 
-.thinking-text {
+.live-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  min-height: 28px;
+}
+
+.live-label {
+  font-size: 14px;
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+
+.live-action {
+  flex: 1 1 180px;
+  min-width: 0;
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 14px;
   color: var(--muted);
 }
 
-.thinking-elapsed {
+.live-elapsed {
+  flex: none;
+  white-space: nowrap;
   font-size: 13px;
   color: var(--faint);
   font-variant-numeric: tabular-nums;
+}
+
+.live-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.live-toggle:hover {
+  color: var(--text);
+}
+
+.live-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 0 34px;
+  padding-left: 12px;
+  max-height: 300px;
+  overflow-y: auto;
+  border-left: 2px solid var(--border);
+}
+
+.live-reasoning {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+.live-tool {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.live-tool-status {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c4c4c4;
+}
+
+.live-tool-status.running,
+.live-tool-status.streaming {
+  background: var(--green);
+}
+
+.live-tool-status.error,
+.live-tool-status.failed {
+  background: #d14343;
+}
+
+.live-tool-name {
+  color: var(--text-soft);
+}
+
+.live-tool-summary {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-tool-state {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--faint);
 }
 
 .jump-latest {

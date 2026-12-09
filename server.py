@@ -180,6 +180,30 @@ def pick_folder(payload: dict = Body(default={})):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+DICTATION = {"seq": 0, "text": "", "final": True, "seen": 0.0}
+
+
+@app.post("/api/dictation")
+def dictation_set(payload: dict = Body(default={})):
+    DICTATION["seq"] += 1
+    DICTATION["text"] = str(payload.get("text") or "")
+    DICTATION["final"] = bool(payload.get("final"))
+    return {"seq": DICTATION["seq"], "text": DICTATION["text"], "final": DICTATION["final"]}
+
+
+@app.get("/api/dictation")
+async def dictation_get(probe: int = 0, seq: int | None = None):
+    if not probe:
+        DICTATION["seen"] = time.time()
+    if seq is None:
+        return DICTATION
+    deadline = time.monotonic() + 20
+    while DICTATION["seq"] == seq and time.monotonic() < deadline:
+        DICTATION["seen"] = time.time()
+        await asyncio.sleep(0.1)
+    return DICTATION
+
+
 @app.get("/api/platform")
 def platform_info():
     return OPS.info()
@@ -466,6 +490,7 @@ async def curl_call(cfg, method, path, params=None, body=None, timeout=60):
             body_file = handle.name
         body_path = body_file
     failures = []
+    cached = {value for value in (REMOTE_ROUTES.get(cfg["id"]), known_route(cfg["id"])) if value}
     try:
         for route in machine_routes(cfg):
             target = {**cfg, "url": route}
@@ -474,6 +499,16 @@ async def curl_call(cfg, method, path, params=None, body=None, timeout=60):
                     target, method, path, body_path, params=params, timeout=timeout
                 )
             except RemoteUnreachable as exc:
+                failures.append(f"{route}：{exc.detail}")
+                if REMOTE_ROUTES.get(cfg["id"]) == route:
+                    REMOTE_ROUTES.pop(cfg["id"], None)
+                continue
+            except HTTPException as exc:
+                stale = exc.status_code in {401, 403} or (
+                    exc.status_code == 404 and route in cached
+                )
+                if not stale:
+                    raise
                 failures.append(f"{route}：{exc.detail}")
                 if REMOTE_ROUTES.get(cfg["id"]) == route:
                     REMOTE_ROUTES.pop(cfg["id"], None)
@@ -489,6 +524,8 @@ async def curl_call(cfg, method, path, params=None, body=None, timeout=60):
                         params=params, timeout=timeout,
                     )
                 except RemoteUnreachable as exc:
+                    failures.append(f"{route}（自动发现）：{exc.detail}")
+                except HTTPException as exc:
                     failures.append(f"{route}（自动发现）：{exc.detail}")
                 else:
                     REMOTE_ROUTES[cfg["id"]] = route
@@ -851,6 +888,7 @@ async def events(
         auth = f"opencode:{target_cfg['password']}"
 
         async def remote_stream():
+            delay = 1
             while True:
                 if await request.is_disconnected():
                     return
@@ -862,11 +900,13 @@ async def events(
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL,
                 )
+                received = False
                 try:
                     while True:
                         chunk = await proc.stdout.read(4096)
                         if not chunk:
                             break
+                        received = True
                         if await request.is_disconnected():
                             return
                         yield chunk
@@ -876,7 +916,8 @@ async def events(
                 if await request.is_disconnected():
                     return
                 yield b": relay heartbeat\n\n"
-                await asyncio.sleep(1)
+                delay = 1 if received else min(delay * 2, 15)
+                await asyncio.sleep(delay)
 
         return StreamingResponse(
             remote_stream(),
@@ -889,9 +930,11 @@ async def events(
         )
 
     async def stream():
+        delay = 1
         while True:
             if await request.is_disconnected():
                 return
+            received = False
             try:
                 async with upstream(machine=target_machine) as client:
                     async with client.stream(
@@ -904,6 +947,7 @@ async def events(
                             yield b"event: error\ndata: upstream rejected\n\n"
                             return
                         async for chunk in resp.aiter_bytes():
+                            received = True
                             if await request.is_disconnected():
                                 return
                             yield chunk
@@ -912,7 +956,8 @@ async def events(
             if await request.is_disconnected():
                 return
             yield b": relay heartbeat\n\n"
-            await asyncio.sleep(1)
+            delay = 1 if received else min(delay * 2, 15)
+            await asyncio.sleep(delay)
 
     return StreamingResponse(
         stream(),

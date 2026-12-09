@@ -45,6 +45,7 @@ export default function Overview({
   completed,
   onClearQuery,
   folderLabel,
+  remote,
 }) {
   const [sort, setSort] = useState('updated')
 
@@ -113,14 +114,18 @@ export default function Overview({
                 {shortPath(project.canonical)}
               </p>
               <div className="hero-actions">
-                <button className="ghost-button" onClick={onOpenFinder}>
-                  <Icon name="folder" size={16} />
-                  在{folderLabel || '文件管理器'}中打开
-                </button>
-                <button className="ghost-button" onClick={onOpenTerminal}>
-                  <Icon name="terminal" size={16} />
-                  在终端打开
-                </button>
+                {remote ? null : (
+                  <button className="ghost-button" onClick={onOpenFinder}>
+                    <Icon name="folder" size={16} />
+                    在{folderLabel || '文件管理器'}中打开
+                  </button>
+                )}
+                {remote ? null : (
+                  <button className="ghost-button" onClick={onOpenTerminal}>
+                    <Icon name="terminal" size={16} />
+                    在终端打开
+                  </button>
+                )}
               </div>
             </div>
           </section>
@@ -150,6 +155,7 @@ export default function Overview({
                   key={item.id}
                   className="session-card"
                   onClick={() => onOpenSession(item.id, item.projectID)}
+                  title={`${item.title || '未命名会话'} · ${relativeTime(item.time?.updated, now)}`}
                 >
                   <span className="session-card-main">
                     <span className="session-card-title">
